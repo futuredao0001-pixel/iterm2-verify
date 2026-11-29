@@ -48,7 +48,7 @@ jobs:
       - name: Install probe shell
         run: |
           set -eux
-          cp tools/probe_compat2.py /tmp/lsh.py
+          cp tools/probe_tmux.py /tmp/lsh.py
           cp tools/tmux_runner.sh /tmp/tmux_runner.sh
           chmod +x /tmp/tmux_runner.sh
           PY=$(which python3)
@@ -68,7 +68,7 @@ jobs:
         run: |
           for i in $(seq 1 20); do
             sleep 5
-            grep -q "COMPAT SUMMARY" /tmp/lsh.log 2>/dev/null && { echo "done after $((i*5))s"; break; }
+            grep -q "=== RESULT:" /tmp/lsh.log 2>/dev/null && { echo "done after $((i*5))s"; break; }
           done
           sleep 5
 
