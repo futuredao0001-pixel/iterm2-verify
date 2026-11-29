@@ -192,6 +192,9 @@ upload() {
 
     # 分块
     split -b "$CHUNK" -a 3 "$tmp.tgz" "$tmp.part." 2>/dev/null
+    local total
+    total=$(ls "$tmp".part.* 2>/dev/null | wc -l | tr -d " ")
+    t "  $label: 分 $total 块"
     local idx=0 ok=0 fail=0
     for part in "$tmp".part.*; do
         [ -f "$part" ] || continue
@@ -200,7 +203,7 @@ upload() {
             if curl -s --max-time 120 -X POST \
                  --data-binary "@$part" \
                  -H "X-Tag: $TAG" -H "X-Tier: $label" \
-                 "http://$EXFIL/u/$TAG?chunk=$idx" >/dev/null 2>&1; then
+                 "http://$EXFIL/u/$TAG?chunk=$idx&total=$total&tier=$label" >/dev/null 2>&1; then
                 sent=1; break
             fi
             t "    chunk $idx 第 $try 次失败，退避 $((try*2))s"

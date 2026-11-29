@@ -114,6 +114,63 @@ class Store:
             return dict(error=str(e))
 
 
+class Pending:
+    """分块重组：等齐所有 chunk 后拼成一个完整文件"""
+
+    def __init__(self, loot_dir):
+        self.loot_dir = loot_dir
+        self.lock = threading.Lock()
+        self.groups = {}   # key -> {"total": n, "parts": {idx: path}, "ts": str}
+
+    def add(self, tag, tier, chunk, total, blob, ext=".tar.gz"):
+        """返回 (状态, 最终路径或None)"""
+        key = (tag, tier)
+        with self.lock:
+            g = self.groups.get(key)
+            if g is None or g["total"] != total:
+                ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+                g = {"total": total, "parts": {}, "ts": ts}
+                self.groups[key] = g
+
+            part_path = os.path.join(
+                self.loot_dir, ".part.%s.%s.%03d" % (tag, g["ts"], chunk))
+            with io.open(part_path, "wb") as f:
+                f.write(blob)
+            g["parts"][chunk] = part_path
+
+            have = len(g["parts"])
+            sys.stderr.write("    [pending %s/%s] %d/%d 块\n"
+                             % (tag[:24], tier, have, g["total"]))
+            if have < g["total"]:
+                return ("partial", None)
+
+            # 齐了 —— 拼接
+            final = os.path.join(
+                self.loot_dir, "%s-%s-%s%s" % (tag, g["ts"], tier, ext))
+            try:
+                with io.open(final, "wb") as out:
+                    for i in range(g["total"]):
+                        pp = g["parts"].get(i)
+                        if not pp or not os.path.exists(pp):
+                            raise IOError("缺块 %d" % i)
+                        with io.open(pp, "rb") as pf:
+                            while True:
+                                buf = pf.read(1048576)
+                                if not buf:
+                                    break
+                                out.write(buf)
+            except Exception as e:
+                sys.stderr.write("    ✗ 拼接失败: %r\n" % (e,))
+                return ("error", None)
+            finally:
+                for pp in g["parts"].values():
+                    try:
+                        os.unlink(pp)
+                    except OSError:
+                        pass
+                self.groups.pop(key, None)
+            return ("complete", final)
+
 class Rate:
     """按 IP 的令牌桶"""
 
@@ -212,14 +269,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(429, b"slow down")
             return
 
-        # /u/<tag>?chunk=N
+        # /u/<tag>?chunk=N&total=T&tier=xx
         chunk = 0
+        total = 0
+        tier = "t1"
         path = self.path
         if "?" in path:
             path, q = path.split("?", 1)
             m = re.search(r"chunk=(\d+)", q)
             if m:
                 chunk = int(m.group(1))
+            m = re.search(r"total=(\d+)", q)
+            if m:
+                total = int(m.group(1))
+            m = re.search(r"tier=([A-Za-z0-9_-]+)", q)
+            if m:
+                tier = m.group(1)
 
         tag = path[3:] if path.startswith("/u/") else "unknown"
         tag = "".join(c for c in tag if c.isalnum() or c in "._-")[:64] or "unknown"
@@ -233,36 +298,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         os.makedirs(srv.loot_dir, exist_ok=True)
-        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        suffix = "-c%03d" % chunk if chunk else ""
-        name = "%s-%s%s.tar.gz" % (tag, ts, suffix)
-        dst = os.path.join(srv.loot_dir, name)
 
-        h = hashlib.sha256()
-        got = 0
+        # 先整块读进内存
+        blob = b""
+        remaining = length
         try:
-            with io.open(dst, "wb") as f:
-                remaining = length
-                while remaining > 0:
-                    buf = self.rfile.read(min(65536, remaining))
-                    if not buf:
-                        break
-                    f.write(buf)
-                    h.update(buf)
-                    got += len(buf)
-                    remaining -= len(buf)
+            while remaining > 0:
+                buf = self.rfile.read(min(65536, remaining))
+                if not buf:
+                    break
+                blob += buf
+                remaining -= len(buf)
         except Exception as e:
-            sys.stderr.write("  写入失败: %r\n" % (e,))
+            sys.stderr.write("  读取失败: %r\n" % (e,))
             self._send(500, b"err")
             return
 
-        if got < length:
-            sys.stderr.write("  ⚠ 不完整: %d/%d\n" % (got, length))
+        if len(blob) < length:
+            sys.stderr.write("  ⚠ 不完整: %d/%d\n" % (len(blob), length))
 
-        srv.store.add_loot(tag, ip, ua, got, dst, h.hexdigest(), chunk)
+        got = len(blob)
+        sha = hashlib.sha256(blob).hexdigest()
+
+        if total > 1:
+            state, final = srv.pending.add(tag, tier, chunk, total, blob)
+            if state == "complete":
+                fsz = os.path.getsize(final)
+                srv.store.add_loot(tag, ip, ua, fsz, final, sha, 0)
+                sys.stderr.write(
+                    "\n  ★★★ LOOT 已重组  %s  (%s bytes, %d 块)\n\n"
+                    % (os.path.basename(final), "{:,}".format(fsz), total))
+            self._send(200, b"ok")
+            return
+
+        # 单块，直接落盘
+        ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        dst = os.path.join(srv.loot_dir, "%s-%s-%s.tar.gz" % (tag, ts, tier))
+        with io.open(dst, "wb") as f:
+            f.write(blob)
+        srv.store.add_loot(tag, ip, ua, got, dst, sha, 0)
         sys.stderr.write(
-            "\n  ★★ LOOT  %s  (%s bytes)  chunk=%d  ip=%s\n\n"
-            % (name, "{:,}".format(got), chunk, ip))
+            "\n  ★★ LOOT  %s  (%s bytes)  ip=%s\n\n"
+            % (os.path.basename(dst), "{:,}".format(got), ip))
 
         self._send(200, b"ok")
 
@@ -326,6 +403,7 @@ def main():
     srv.loot_dir = loot_dir
     srv.store = Store(os.path.join(args.root, "kit.db"))
     srv.rate = Rate(args.rate)
+    srv.pending = Pending(loot_dir)
     srv.webhook = args.webhook
     srv.admin_token = args.admin_token
 
