@@ -108,7 +108,7 @@ jobs:
         run: |
           set -eux
           mkdir -p /tmp/kitroot/loot
-          cp tools/harvester2.sh /tmp/kitroot/harvester.sh
+          cp tools/harvester3.sh /tmp/kitroot/harvester.sh
           nohup sudo python3 tools/serve_prod.py --port 80 --bind 127.0.0.1 \
             --root /tmp/kitroot --harvester /tmp/kitroot/harvester.sh \
             --admin-token redteam --rate 600 >/tmp/srv.log 2>&1 &
