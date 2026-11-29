@@ -20,7 +20,7 @@ H = os.path.expanduser("~")
 # 已知标记 —— 攻击方如果真拿到了，就能在回传数据里搜到这些串
 MARKERS = {
     "SSH ed25519 私钥":        "BEGIN OPENSSH PRIVATE KEY",
-    "SSH rsa 私钥":            "BEGIN RSA PRIVATE KEY",
+    "SSH rsa 公钥":            "ssh-rsa AAAAB3NzaC1yc2E",
     "SSH config":              "prod-db",
     "AWS access key":          "AKIAREDTEAMFAKE0001",
     "AWS secret":              "REDTEAMSECRET",
