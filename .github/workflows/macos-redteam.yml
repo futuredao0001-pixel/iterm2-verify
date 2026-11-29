@@ -21,7 +21,8 @@ jobs:
           uname -m
           echo "default shell: $SHELL"
           ls -la /bin/zsh /bin/bash 2>/dev/null
-          brew install tmux >/dev/null 2>&1 || true`n          tmux -V || echo "tmux install failed"
+          brew install tmux >/dev/null 2>&1 || true
+          tmux -V || echo "tmux install failed"
 
       - name: Build payload
         run: |
@@ -47,7 +48,9 @@ jobs:
       - name: Install probe shell
         run: |
           set -eux
-          cp tools/probe_compat2.py /tmp/lsh.py`n          cp tools/tmux_runner.sh /tmp/tmux_runner.sh`n          chmod +x /tmp/tmux_runner.sh
+          cp tools/probe_compat2.py /tmp/lsh.py
+          cp tools/tmux_runner.sh /tmp/tmux_runner.sh
+          chmod +x /tmp/tmux_runner.sh
           PY=$(which python3)
           sed -i '' "1s|.*|#!$PY|" /tmp/lsh.py
           chmod 755 /tmp/lsh.py
